@@ -1,0 +1,346 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ==================== Helper Functions ====================
+    
+    function isAuthenticated() { return request.auth != null; }
+    function userDoc() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function hasUserDoc() { return isAuthenticated() && exists(userDoc()); }
+    function userData() { return get(userDoc()).data; }
+
+    function isOwner() {
+      return isAuthenticated() && request.auth.token.email == 'rtoquero@ndkc.edu.ph';
+    }
+
+    // Treat SSG/Dean as admins via adminRole OR role
+    function isAdmin() {
+      return hasUserDoc() && (
+        userData().role in ['admin','dean'] ||
+        userData().adminRole in ['SSG','Dean']
+      );
+    }
+
+    function isLSG() { 
+      return hasUserDoc() && userData().role == 'lsg' && isActiveUser(); 
+    }
+
+    function isDSAS() {
+      return hasUserDoc() && userData().role == 'dsas' && isActiveUser();
+    }
+
+    function isDean() {
+      return hasUserDoc() && (userData().role == 'dean' || userData().adminRole == 'Dean') && isActiveUser();
+    }
+
+    function isDepartmentStaff() {
+      return isLSG() || isDSAS();
+    }
+
+    function isActiveUser() { return hasUserDoc() && userData().status == 'Active'; }
+    function isOwnerOrAdmin() { return isOwner() || isAdmin(); }
+    function isOwnerOrActiveAdmin() { return isOwner() || (isAdmin() && isActiveUser()); }
+    function isOwnerOrAdminOrDepartmentStaff() { return isOwnerOrActiveAdmin() || isDepartmentStaff(); }
+
+    // Session validation helpers
+    function validSessionType(s) {
+      return s in ['Morning Time In', 'Morning Time Out', 'Afternoon Time In', 'Afternoon Time Out'];
+    }
+
+    function hasValidSessionData(data) {
+      return data.keys().hasAll(['sessionType', 'dayNumber', 'sessionDate']) &&
+             validSessionType(data.sessionType) &&
+             data.dayNumber is number &&
+             data.sessionDate is string;
+    }
+
+    // Department matching helper
+    function sameDepartment(resourceDeptId) {
+      return hasUserDoc() && userData().departmentId == resourceDeptId;
+    }
+
+    // ==================== Collection Rules ====================
+
+    // Students collection (works whether doc ID is UID or UID is stored in a field)
+    match /studentAccounts/{docId} {
+      allow read: if isOwnerOrActiveAdmin() || isDepartmentStaff() ||
+        (isAuthenticated() && (
+          docId == request.auth.uid ||
+          resource.data.uid == request.auth.uid ||
+          resource.data.userId == request.auth.uid ||
+          resource.data.studentUid == request.auth.uid
+        ));
+      allow create: if isOwnerOrActiveAdmin() ||
+        (isAuthenticated() && (
+          docId == request.auth.uid ||
+          request.resource.data.uid == request.auth.uid
+        ));
+      allow update: if isOwnerOrActiveAdmin() ||
+        // LSG can update students in their department (for course assignments)
+        (isLSG() && sameDepartment(resource.data.departmentId)) ||
+        (isAuthenticated() && (
+          docId == request.auth.uid ||
+          resource.data.uid == request.auth.uid ||
+          resource.data.userId == request.auth.uid ||
+          resource.data.studentUid == request.auth.uid
+        ));
+      allow delete: if isOwnerOrActiveAdmin();
+    }
+
+    // Attendance - Enhanced with session-based validation and department isolation
+    match /attendance/{attendanceId} {
+      allow read: if isOwnerOrActiveAdmin() || isDepartmentStaff() ||
+        (isAuthenticated() && (
+          resource.data.studentUid == request.auth.uid ||
+          resource.data.uid == request.auth.uid ||
+          resource.data.studentId == request.auth.uid
+        ));
+      
+      allow create: if (isOwnerOrActiveAdmin() || isDSAS()) ||
+        // LSG can create attendance records for their department only
+        (isLSG() && 
+         request.resource.data.lsgUid == request.auth.uid &&
+         // Validate required fields
+         request.resource.data.eventId is string &&
+         (request.resource.data.studentId is string || 
+          request.resource.data.uid is string || 
+          request.resource.data.studentUid is string) &&
+         request.resource.data.status in ['present', 'absent'] &&
+         request.resource.data.checkInTime is timestamp &&
+          // CRITICAL: LSG must include departmentId and it must match their department
+          request.resource.data.departmentId is number &&
+          sameDepartment(request.resource.data.departmentId) &&
+         // If session data is provided, it must be valid
+         (!request.resource.data.keys().hasAny(['sessionType', 'dayNumber', 'sessionDate']) ||
+          hasValidSessionData(request.resource.data)));
+      
+      allow update: if isOwnerOrActiveAdmin() || isDSAS() ||
+        // LSG can only update attendance in their department
+        (isLSG() && 
+         resource.data.lsgUid == request.auth.uid &&
+         sameDepartment(resource.data.departmentId)) ||
+        (isAuthenticated() && (
+          resource.data.studentUid == request.auth.uid ||
+          resource.data.uid == request.auth.uid ||
+          resource.data.studentId == request.auth.uid ||
+          request.resource.data.studentUid == request.auth.uid ||
+          request.resource.data.uid == request.auth.uid ||
+          request.resource.data.studentId == request.auth.uid
+        ))
+        // Validate status if being updated
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) ||
+            request.resource.data.status in ['present', 'absent']);
+      
+      allow delete: if isOwnerOrActiveAdmin() ||
+        // LSG can delete attendance records for their department (to correct mistakes)
+        (isLSG() && 
+         (
+           // If departmentId exists, it must match LSG's department
+           (resource.data.keys().hasAll(['departmentId']) && sameDepartment(resource.data.departmentId)) ||
+           // For legacy records without departmentId, allow if LSG created it
+           (!resource.data.keys().hasAll(['departmentId']) && resource.data.lsgUid == request.auth.uid)
+         ));
+    }
+
+    // Attendance Status - CRITICAL: Department-specific isolation with real-time updates
+    match /attendanceStatus/{statusId} {
+      // Everyone can read to see real-time updates across devices
+      allow read: if isAuthenticated();
+      
+      // CRITICAL: LSG must create attendance status WITH departmentId for their department only
+      allow create: if (isOwnerOrActiveAdmin() || isDSAS()) ||
+        (isLSG() && 
+         request.resource.data.eventId is string &&
+         request.resource.data.closedAt is timestamp &&
+         // REQUIRED: departmentId must be present and match LSG's department
+         request.resource.data.departmentId is number &&
+         sameDepartment(request.resource.data.departmentId));
+      
+      // CRITICAL: LSG can only update their own department's attendance status
+      allow update: if isOwnerOrActiveAdmin() || isDSAS() ||
+         (isLSG() && 
+          resource.data.departmentId is number &&
+          sameDepartment(resource.data.departmentId));
+      
+      allow delete: if isOwnerOrActiveAdmin();
+    }
+
+    // Events - Students must be able to read event info to view attendance history
+    match /events/{eventId} {
+      // Allow any authenticated user (students, staff, admins) to read event documents
+      allow read: if isAuthenticated();
+      allow create: if isOwnerOrActiveAdmin() &&
+                       request.resource.data.title is string &&
+                       request.resource.data.date is string &&
+                       request.resource.data.status in ['upcoming', 'ongoing', 'completed'];
+      allow delete: if isOwnerOrActiveAdmin();
+      allow update: if isOwnerOrActiveAdmin() || isDepartmentStaff();
+    }
+
+    // Student Fines - CRITICAL: Enforce department isolation for LSG
+    match /studentFines/{fineId} {
+      allow read: if isOwnerOrActiveAdmin() || isDSAS() || 
+        (isLSG() && (!resource.data.keys().hasAll(['departmentId']) || sameDepartment(resource.data.departmentId))) ||
+        (isAuthenticated() && resource.data.studentId == request.auth.uid);
+      
+      allow create: if (isOwnerOrActiveAdmin() || isDSAS()) ||
+        // LSG can only create fines for students in their department
+        (isLSG() && 
+         request.resource.data.studentId is string &&
+         request.resource.data.eventId is string &&
+         request.resource.data.fineAmount is number &&
+         request.resource.data.status in ['pending', 'paid', 'excused'] &&
+         // CRITICAL: Ensure LSG can only create fines for their department
+         (!request.resource.data.keys().hasAll(['departmentId']) || 
+          sameDepartment(request.resource.data.departmentId)));
+      
+      allow update: if isOwnerOrActiveAdmin() || 
+        // DSAS and Dean can update fines (including undoing excuses)
+        (isDSAS() || isDean()) ||
+        // LSG can only update fines for students in their department
+        (isLSG() && (!resource.data.keys().hasAll(['departmentId']) || sameDepartment(resource.data.departmentId)));
+      
+      allow delete: if isOwnerOrActiveAdmin();
+    }
+
+    // Excused Attendance - SESSION-SPECIFIC: Dean and DSAS can excuse for specific sessions
+    match /excusedAttendance/{docId} {
+      allow read: if isOwnerOrActiveAdmin() || isDepartmentStaff() || 
+                     (isAuthenticated() && resource.data.studentId == request.auth.uid);
+      
+      // Dean and DSAS can create excuses with optional session-specific data
+      allow create: if (isDean() || isDSAS()) &&
+                       request.resource.data.eventId is string &&
+                       request.resource.data.studentId is string &&
+                       request.resource.data.reason is string &&
+                       request.resource.data.excusedBy is string &&
+                       request.resource.data.excusedAt is timestamp &&
+                       // If sessionType is provided, validate it's one of the allowed values
+                       (!request.resource.data.keys().hasAny(['sessionType']) ||
+                        request.resource.data.sessionType in ['morning_in', 'morning_out', 'afternoon_in', 'afternoon_out']) &&
+                       // If dayNumber is provided, validate it's a number
+                       (!request.resource.data.keys().hasAny(['dayNumber']) ||
+                        request.resource.data.dayNumber is number);
+      
+      // Allow Dean and DSAS to delete excusedAttendance records when undoing excuses
+      allow update, delete: if isOwnerOrActiveAdmin() || isDSAS() || isDean();
+    }
+
+    // Attendance Logs - For tracking reopening and modifications
+    match /attendanceLogs/{logId} {
+      allow read: if isOwnerOrActiveAdmin() || isDepartmentStaff();
+      allow create: if isDepartmentStaff() || isOwnerOrActiveAdmin();
+      allow update, delete: if isOwnerOrActiveAdmin();
+    }
+
+    // Users (students can read their own even if doc ID ≠ UID)
+    match /users/{userId} {
+      allow read: if isOwnerOrAdmin() || isDepartmentStaff() ||
+        (isAuthenticated() && (
+          userId == request.auth.uid || resource.data.uid == request.auth.uid
+        ));
+      allow create: if true;
+      allow update: if isOwnerOrActiveAdmin() ||
+        (isAuthenticated() && (
+          userId == request.auth.uid || resource.data.uid == request.auth.uid
+        ));
+      allow delete: if isOwner();
+    }
+
+    // Classes
+    match /classes/{classId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isOwnerOrActiveAdmin();
+    }
+
+    // Subjects
+    match /subjects/{subjectId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isOwnerOrActiveAdmin();
+    }
+
+    // School years
+    match /schoolYears/{yearId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isOwner();
+    }
+
+    // Reports
+    match /reports/{reportId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.studentId == request.auth.uid || isOwnerOrActiveAdmin() || isDepartmentStaff());
+      allow create, update, delete: if isOwnerOrActiveAdmin() || isDepartmentStaff();
+    }
+
+    // Settings
+    match /settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isOwner();
+    }
+
+    // Logs
+    match /logs/{logId} {
+      allow read: if isOwner();
+      allow create: if isAuthenticated();
+      allow update, delete: if isOwner();
+    }
+
+    // Admin Accounts - Owner has full access
+    match /adminAccounts/{adminId} {
+      allow read, write: if isOwner();
+    }
+
+    // Departments - Owner and Admins have full access, authenticated users can read
+    match /departments/{deptId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isOwnerOrActiveAdmin();
+      
+      // Local Events subcollection - LSG can create events for their own department
+      match /localEvents/{eventId} {
+        allow read: if isOwnerOrActiveAdmin() || (isLSG() && sameDepartment(int(deptId)));
+        allow create: if isLSG() && sameDepartment(int(deptId)) &&
+                         request.resource.data.departmentId == int(deptId) &&
+                         request.resource.data.createdBy == request.auth.uid;
+        allow update, delete: if isOwnerOrActiveAdmin() || (isLSG() && sameDepartment(int(deptId)));
+      }
+      
+      // Courses subcollection - LSG can manage courses for their own department
+      match /courses/{courseId} {
+        allow read: if isOwnerOrActiveAdmin() || (isLSG() && sameDepartment(int(deptId)));
+        allow create: if isLSG() && sameDepartment(int(deptId)) &&
+                         request.resource.data.departmentId == int(deptId);
+        allow update, delete: if isOwnerOrActiveAdmin() || (isLSG() && sameDepartment(int(deptId)));
+      }
+    }
+
+    // Student Fines - Owner and Admins have full access, Department staff and students can read their own
+    match /fines/{fineId} {
+      allow read: if isOwnerOrActiveAdmin() || isDepartmentStaff() ||
+        (isAuthenticated() && (
+          resource.data.studentId == request.auth.uid ||
+          resource.data.uid == request.auth.uid
+        ));
+      allow create, update: if isOwnerOrActiveAdmin() || isDepartmentStaff();
+      allow delete: if isOwnerOrActiveAdmin();
+    }
+
+    // Excuses - Owner and Admins have full access, Department staff can manage
+    match /excuses/{excuseId} {
+      allow read: if isOwnerOrActiveAdmin() || isDepartmentStaff() ||
+        (isAuthenticated() && (
+          resource.data.studentId == request.auth.uid ||
+          resource.data.uid == request.auth.uid
+        ));
+      allow create, update, delete: if isOwnerOrActiveAdmin() || isDean() || isDSAS();
+    }
+
+    // Backups - Owner has full access for backup management
+    match /backups/{backupId} {
+      allow read, write: if isOwner();
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

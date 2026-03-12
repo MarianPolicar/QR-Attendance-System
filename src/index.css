@@ -1,0 +1,169 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
+All colors MUST be HSL.
+*/
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 0 0% 20%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 20%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 20%;
+
+    --primary: 150 100% 24%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 0 0% 96%;
+    --secondary-foreground: 150 100% 24%;
+
+    --muted: 0 0% 96%;
+    --muted-foreground: 0 0% 45%;
+
+    --accent: 51 100% 50%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 0 0% 90%;
+    --input: 0 0% 90%;
+    --ring: 150 100% 24%;
+
+    --success: 150 100% 24%;
+    --success-foreground: 0 0% 100%;
+    
+    --warning: 51 100% 50%;
+    --warning-foreground: 0 0% 100%;
+    
+    --info: 221 83% 53%;
+    --info-foreground: 0 0% 100%;
+
+    --hover-light: 51 100% 95%;
+    --table-stripe: 0 0% 96%;
+
+    /* Responsive spacing and typography */
+    --spacing-xs: 0.25rem;
+    --spacing-sm: 0.5rem;
+    --spacing-md: 1rem;
+    --spacing-lg: 1.5rem;
+    --spacing-xl: 2rem;
+    --spacing-2xl: 3rem;
+
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --text-2xl: 1.5rem;
+    --text-3xl: 1.875rem;
+    --text-4xl: 2.25rem;
+
+    --radius: 0.5rem;
+
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 150 100% 24%;
+    --sidebar-primary: 150 100% 24%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 0 0% 96%;
+    --sidebar-accent-foreground: 150 100% 24%;
+    --sidebar-border: 0 0% 90%;
+    --sidebar-ring: 150 100% 24%;
+  }
+
+  .dark {
+    --background: 150 100% 8%;
+    --foreground: 0 0% 95%;
+
+    --card: 150 100% 10%;
+    --card-foreground: 0 0% 95%;
+
+    --popover: 150 100% 10%;
+    --popover-foreground: 0 0% 95%;
+
+    --primary: 51 100% 50%;
+    --primary-foreground: 0 0% 10%;
+
+    --secondary: 150 20% 15%;
+    --secondary-foreground: 0 0% 95%;
+
+    --muted: 150 20% 15%;
+    --muted-foreground: 0 0% 65%;
+
+    --accent: 150 100% 24%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 150 20% 20%;
+    --input: 150 20% 20%;
+    --ring: 51 100% 50%;
+    
+    --success: 150 100% 30%;
+    --success-foreground: 0 0% 100%;
+    
+    --warning: 51 100% 50%;
+    --warning-foreground: 0 0% 10%;
+    
+    --info: 221 83% 53%;
+    --info-foreground: 0 0% 100%;
+
+    --hover-light: 51 100% 15%;
+    --table-stripe: 150 20% 12%;
+    
+    --sidebar-background: 150 100% 8%;
+    --sidebar-foreground: 0 0% 90%;
+    --sidebar-primary: 51 100% 50%;
+    --sidebar-primary-foreground: 0 0% 10%;
+    --sidebar-accent: 150 20% 15%;
+    --sidebar-accent-foreground: 0 0% 90%;
+    --sidebar-border: 150 20% 20%;
+    --sidebar-ring: 51 100% 50%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  /* Mobile-first responsive utilities */
+  .responsive-container {
+    @apply w-full px-4 mx-auto;
+    @apply sm:px-6 lg:px-8;
+    @apply max-w-sm sm:max-w-2xl lg:max-w-6xl xl:max-w-7xl;
+  }
+
+  .responsive-grid {
+    @apply grid grid-cols-1 gap-4;
+    @apply sm:grid-cols-2 sm:gap-6;
+    @apply lg:grid-cols-3 lg:gap-8;
+  }
+
+  .responsive-text {
+    @apply text-sm sm:text-base lg:text-lg;
+  }
+
+  .responsive-card-padding {
+    @apply p-4 sm:p-6 lg:p-8;
+  }
+
+  .mobile-scroll {
+    @apply overflow-x-auto;
+  }
+
+  .mobile-table {
+    @apply min-w-full table-auto;
+  }
+}
